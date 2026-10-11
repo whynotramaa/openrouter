@@ -34,7 +34,7 @@ const stops = [
   { day: 6, act: "Qwen", title: "Run Qwen through octlm", exps: "EXP-073 to 076", status: "Done", metric: "2.65e-4", unit: "largest float32 logit gap on a T4", built: "A standard-library safetensors reader loads Qwen3-0.6B into the same decoder file. Tokenizer, chat template and greedy tokens match Transformers exactly." },
   { day: 7, act: "Harness", title: "Build the harness and its eval", exps: "EXP-077 to 079", status: "Done", metric: "0.025", unit: "stock pass^1 over 120 runs", built: "Five tools, one sandbox directory, 40 tasks and three seeds. The stock model passes 3 of 120 runs, mostly because it answers without calling a tool." },
   { day: 8, act: "LoRA", title: "LoRA and tool-use fine-tuning", exps: "EXP-080 to 083", status: "Done", metric: "0.467", unit: "pass^1, up from 0.025", built: "Rank-16 adapters on all seven projections, trained on 74 scripted traces for about five minutes. The merged int8 model keeps the pass rate and halves the stored block weights." },
-  { day: 9, act: "GRPO", title: "GRPO on harness tasks", exps: "EXP-084 to 086", status: "Running", metric: "> 0.092", unit: "gain the exit check demands", built: "Group-relative policy optimization with the task check as the reward. No value model, no KL term, a new pool of 33 tasks. It counts only if pass^1 rises by more than the gap between two SFT seeds." },
+  { day: 9, act: "GRPO", title: "GRPO on harness tasks", exps: "EXP-084 to 086", status: "Exit check failed", metric: "0.000", unit: "pass^1 change, after zero optimizer steps", built: "Group-relative policy optimization with the task check as the reward. No value model, no KL term, a new pool of 33 tasks. The first step found 3 groups with mixed rewards where it needed 4, so no update ran. Not one bug-fix task gave a mixed group." },
 ].map((stop) => ({ ...stop, href: firstPost(stop.day), posts: postCount(stop.day) }));
 
 const curve = metrics.filter((row) => row.type === "training");
@@ -95,7 +95,7 @@ const runs = [
   <div class="landing tint hue-gray">
     <section class="hero">
       <div class="hero-copy">
-        <a class="live" href={firstPost(9)}><span class="live-dot"></span>Day 09 running · GRPO on a Kaggle T4</a>
+        <a class="live" href={firstPost(9)}><span class="live-dot"></span>Day 09 closed · GRPO found nothing to learn from</a>
         <h1 class="hero-title">
           <span class="line"><span>Built from the</span></span>
           <span class="line"><span><em>first byte.</em></span></span>
@@ -352,15 +352,16 @@ const runs = [
 
     <section class="block">
       <header class="sec-head">
-        <div class="sec-meta"><span class="sec-num">07</span><span class="mono-label signal-text">Running now</span></div>
-        <h2 class="sec-title display">Learn from the <em>test results themselves.</em></h2>
+        <div class="sec-meta"><span class="sec-num">07</span><span class="mono-label signal-text">Day 9 result</span></div>
+        <h2 class="sec-title display">Learn from the test results, <em>when they disagree.</em></h2>
         <p class="intro">
           SFT taught the tool format but not debugging. Day 9 samples six rollouts per task, scores each with the task
           check, and pushes up the ones that beat their group. Groups where every rollout agrees carry no gradient and get
-          dropped. Click the rollouts to see the advantage each one gets.
+          dropped. On the T4, 13 of 16 groups agreed, so the run stopped before its first update. Click the rollouts to see
+          why a uniform group teaches nothing.
         </p>
       </header>
-      <Figure label="Group-relative advantage, a playground" caption="An illustration, not a result. The Day 9 run is on a Kaggle T4 and its numbers land in notes/day9.md.">
+      <Figure label="Group-relative advantage, a playground" caption="An illustration. The measured run, and why it took zero steps, is in the Day 9 posts.">
         <GroupAdvantage client:visible size={6} />
       </Figure>
     </section>

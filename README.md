@@ -24,7 +24,7 @@ in `runs/`.
 | 6 | Qwen3-0.6B loaded into `octlm/model.py` from raw safetensors | Logits within 2.65e-4 of Transformers, exact greedy tokens |
 | 7 | A five-tool agent harness and 40 eval tasks | Stock Qwen passes 0.025 of runs |
 | 8 | LoRA from scratch, 74 scripted traces, SFT, merge, int8 | pass^1 rises from 0.025 to 0.467. Valid calls rise above 0.97 |
-| 9 | GRPO on the harness task checks | Running on a Kaggle T4 |
+| 9 | GRPO on the harness task checks | Flat. 3 of 16 groups had mixed rewards, so no update ran. pass^1 stays 0.517. [Why](notes/day9.md) |
 
 ## Watch it run
 

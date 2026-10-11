@@ -1,0 +1,121 @@
+---
+title: GRPO with a pass-or-fail reward
+description: "SFT taught Qwen the tool format but not how to fix a bug. GRPO samples several attempts at one task, scores each with the task check, and pushes up the attempts that beat their group. It only learns from groups that mix passes and fails, and a probe before training found too few of them."
+day: 9
+order: 1
+exps: ["EXP-084"]
+---
+
+import Figure from "../../components/Figure.astro";
+import Label from "../../components/Label.astro";
+import Source from "../../components/Source.astro";
+import Callout from "../../components/Callout.astro";
+import GroupAdvantage from "../../widgets/GroupAdvantage.tsx";
+import MixedOdds from "../../widgets/MixedOdds.tsx";
+import { mixedChance } from "../../lib/grpo.ts";
+import sftRows from "../../data/runs/day9-probe-sft-tasks.json";
+import poolRows from "../../data/runs/day9-probe-before.json";
+import grpoRows from "../../data/runs/day9-grpo.json";
+
+export const probes = (rows) => rows.filter((row) => row.type === "probe");
+export const sft = sftRows.at(-1);
+export const pool = poolRows.at(-1);
+export const [lr, group, keep, maxGroups, steps, clip] = grpoRows.at(-1).settings;
+export const pct = (value) => `${Math.round(100 * value)} percent`;
+export const kindCount = (kind, test) => probes(poolRows).filter((r) => r.kind === kind && test(r.successes)).length;
+export const mixedTests = kindCount("tests", (s) => s > 0 && s < 4);
+export const testsTotal = kindCount("tests", () => true);
+export const testsAll = kindCount("tests", (s) => s === 4);
+export const testsNone = kindCount("tests", (s) => s === 0);
+export const keepRate = probes(poolRows).reduce((sum, r) => sum + mixedChance(r.successes / r.samples, group), 0) / pool.tasks;
+
+The [SFT adapter](/blogs/sft-with-lora/) calls tools correctly almost every time. It still can't fix a bug. On the `tests` tasks of the [Day 7 eval](/blogs/the-day7-eval/), it reads the file, runs the tests, and runs out of turns. The traces showed it what a fix looks like. They didn't show it which fix.
+
+Reinforcement learning is the obvious next try. Let the model attempt the task, check the result, and make whatever it did on the passing attempts more likely. The harness already has the check. Every task ends in a script that says pass or fail.
+
+<Label>Setup</Label>
+
+## The reward is the task check
+
+A rollout is one full run of the agent loop on one task. The model writes, a tool answers, the model writes again, until it gives a final answer or hits the turn limit. Then the task's check runs, and the reward is 1 for a pass and 0 for a fail. Nothing else counts. No points for a valid call, no penalty for length.
+
+That reward is sparse but honest. A shaped reward, say a point for running the tests, invites the model to collect points without fixing anything. The check can't be gamed that way, because it's the same check the eval uses.
+
+## Group-relative advantage
+
+Policy-gradient methods push up the log-probability of each action in proportion to its *advantage*, how much better it did than expected. PPO learns a second network, the value model, to say what to expect. [GRPO](https://arxiv.org/abs/2402.03300) drops it. It samples a group of $G$ rollouts for the same task and uses the group's mean reward as the expectation:
+
+$$
+A_i = r_i - \frac{1}{G}\sum_{j=1}^{G} r_j
+$$
+
+The DeepSeekMath paper also divides by the group's standard deviation. [Dr. GRPO](https://arxiv.org/abs/2503.20783) shows that the division makes the update depend on how hard the task is. A group with one pass in six gets a much larger push than a group with three. octlm leaves it out.
+
+<Figure label="Advantage" caption="Flip any rollout between pass and fail. The bars show its advantage under each rule. A group of all passes or all fails is dropped, because every advantage is zero.">
+  <GroupAdvantage client:visible size={group} />
+</Figure>
+
+The widget shows the catch. If all {group} rollouts pass, or all fail, every advantage is zero and the group teaches nothing. [DAPO](https://arxiv.org/abs/2503.14476) drops such groups and samples more until the batch is full of *mixed* groups. octlm does the same. It keeps sampling until it has {keep} mixed groups, and gives up after {maxGroups} tries.
+
+## Which tokens get the gradient
+
+A rollout holds tokens the model wrote and tokens it didn't: the system prompt, the task, every tool result. Only the model's own tokens are actions. Following [Search-R1](https://arxiv.org/abs/2503.09516), the loss covers the tokens the model generated in each assistant turn and nothing else:
+
+$$
+\mathcal{L} = -\frac{1}{T}\sum_{i \in \text{kept}} A_i \sum_{t \in \text{generated}_i} \log \pi_\theta(y_t \mid \text{context}_t)
+$$
+
+$T$ counts every generated token in the batch, the DAPO choice, so a long rollout weighs more than a short one. There's no clipping. PPO clips the ratio between the new policy and the one that sampled, but with one update per batch those are the same policy, the ratio is 1, and the clip never fires. There's no KL penalty to a reference model either. DAPO drops it, and dropping it saves a second copy of the model on a 15 GB T4.
+
+<Source file="octlm/day9.py" symbol="backward_group" />
+
+Every turn of a rollout gets the same advantage. A pass that wasted a turn on a useless file read still pushes that read up. That's coarse, and it's what outcome-only rewards give you.
+
+## Fitting it on a T4
+
+Qwen's vocabulary has 151,936 entries. A float32 log-softmax over every position of a 5,600-token prompt would take 3.4 GB on its own. The loss only needs the reply tokens, so `reply_log_probs` runs the decoder blocks with gradient checkpointing and applies the output head only where a reply token is predicted. A CPU check against the plain forward pass matched within 5e-7.
+
+<Source file="octlm/day9.py" symbol="reply_log_probs" />
+
+<Label>Result</Label>
+
+## The probe: is there anything to learn from?
+
+Before any training, the notebook ran the SFT adapter 4 times on each task and counted passes. A task that passes 0 or 4 times out of 4 is likely to give uniform groups and no gradient.
+
+<div class="table-scroll">
+  <table>
+    <thead><tr><th>Task set</th><th class="num">Tasks</th><th class="num">Pass rate</th><th class="num">Mixed tasks</th></tr></thead>
+    <tbody>
+      <tr><td>Day 8 SFT training tasks</td><td class="num">{sft.tasks}</td><td class="num">{sft.pass_rate.toFixed(3)}</td><td class="num">{sft.mixed}</td></tr>
+      <tr><td>New GRPO pool</td><td class="num">{pool.tasks}</td><td class="num">{pool.pass_rate.toFixed(3)}</td><td class="num">{pool.mixed}</td></tr>
+    </tbody>
+  </table>
+</div>
+
+The plan said to run GRPO on the SFT training tasks. The adapter memorized them, so {sft.tasks - sft.mixed} of {sft.tasks} give uniform groups. That's why Day 9 built a new pool of {pool.tasks} tasks with new bugs and questions on the same repository.
+
+The pool gave {pool.mixed} mixed tasks, {pct(pool.mixed / pool.tasks)}. The hypothesis asked for a third. The stop condition was a fifth, so training went ahead.
+
+<Figure label="Probe and odds" caption="Every task in the GRPO pool. Dots are the 4 probe rollouts. The bar is the chance a group of this size comes back mixed. Move the slider to see how group size changes the odds.">
+  <MixedOdds client:visible tasks={probes(poolRows)} need={keep} cap={maxGroups} size={group} />
+</Figure>
+
+## Not one mixed bug fix
+
+The {testsTotal} `tests` tasks split cleanly. {testsAll} passed 4 of 4 and {testsNone} passed 0 of 4. None was mixed. The model either always fixes a bug or never does, and a pass-or-fail reward can't tell a near miss from a hopeless attempt. On the skill this day set out to teach, the reward gave no signal at all.
+
+The widget's numbers also predict the training run. At groups of {group}, a group from this pool is mixed with chance {keepRate.toFixed(3)}. In {maxGroups} tries that's {(keepRate * maxGroups).toFixed(2)} kept groups on average, and the batch needed {keep}. [The next post](/blogs/grpo-zero-steps/) shows what happened.
+
+<Label>Skipped</Label>
+
+## Not built
+
+- **A value model.** GRPO's group mean replaces it. A value model the size of Qwen would not fit next to the policy on a T4.
+- **A KL penalty and reference model.** DAPO argues the penalty isn't needed, and it would cost a second model in memory.
+- **Several updates per batch.** One update means no clipping and no stored sampling probabilities. With several, the ratio would leave 1 and the clip would matter.
+- **Partial credit.** A reward for the fraction of hidden tests passed would give `tests` tasks a signal. It also changes what the experiment measures, so it's the next experiment, not part of this one.
+
+<Callout hue="gray" title="Sources">
+  <p><a href="https://arxiv.org/abs/2402.03300">DeepSeekMath</a> section 4 defines GRPO. <a href="https://arxiv.org/abs/2503.14476">DAPO</a> gives the group filter, the token-level loss and the case against KL. <a href="https://arxiv.org/abs/2503.20783">Dr. GRPO</a> gives the case against the standard-deviation division. <a href="https://arxiv.org/abs/2503.09516">Search-R1</a> masks tool output from the loss. Runs are in <code>runs/kaggle-day9/</code>, decisions in <code>notes/day9.md</code>.</p>
+</Callout>

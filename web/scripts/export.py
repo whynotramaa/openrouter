@@ -97,6 +97,8 @@ def export_runs() -> None:
     export_jsonl(ROOT / "runs/kaggle-day8/eval-0-int8.jsonl", "day8-int8-gate")
     export_jsonl(ROOT / "runs/kaggle-day8-int8/eval-0-int8.jsonl", "day8-eval-0-int8")
     export_jsonl(ROOT / "runs/kaggle-day8-int8/train-0.jsonl", "day8-train-0-rerun")
+    for source in sorted((ROOT / "runs/kaggle-day9").glob("*.jsonl")):
+        export_jsonl(source, f"day9-{source.stem}")
 
 
 def tokenizer_fixture() -> dict:

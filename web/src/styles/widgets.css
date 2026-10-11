@@ -356,3 +356,9 @@ mark.repeat:hover { background: color-mix(in oklch, var(--series-2) 40%, transpa
 .bar-track.stacked { display: flex; }
 .bar-track.stacked .bar-fill { border-radius: 0; }
 .bar-track.stacked .bar-fill.target { background: var(--series-1); }
+.probe-dots { display: inline-flex; gap: 4px; }
+.probe-dots i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--ink-3); }
+.probe-dots i.on { background: oklch(64% 0.1 var(--hue-blue)); border-color: transparent; }
+.bars.probe .bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bars.probe .bar-row { grid-template-columns: 150px 64px 1fr 48px; }
+@media (max-width: 720px) { .bars.probe .bar-row { grid-template-columns: 96px 56px 1fr 40px; gap: 8px; } }

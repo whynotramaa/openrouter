@@ -1,6 +1,6 @@
 # Day 9: GRPO on harness tasks
 
-Status: in progress. Started 2026-10-02.
+Status: complete. Started 2026-10-02, closed 2026-10-12. The exit check failed, and the reason is recorded.
 Experiments: EXP-084 through EXP-086.
 
 ## Where we start
@@ -210,3 +210,153 @@ passed, in 8 turns.
 The stories recording uses seed 1. Seed 0's third story ended with the dog eating the cat, which is
 a fine sample from a 26M model but a poor first impression. Both seeds stop at the 200-token cap
 mid-sentence, as the Day 4 samples did.
+
+## Session on 2026-10-04: rewrite the interview preparation guide
+
+The user requested a rewrite of `INTERVIEW.md` as interview rounds, with a question-only pass and
+a second pass of candidate answers. That explicit file request takes precedence over the rule
+that keeps project prose in day notes. This entry records the documentation work. It starts no
+experiment and changes no phase status.
+
+Read `PLAN.md`, `day-wise.md`, the existing guide, and Days 1 through 9 before drafting. Use the
+day notes for measured results and the implementation for formulas and boundary behavior. Keep
+the unanswered Day 9 result visible. Apply Technical Writing and Unslop to the rewrite.
+
+Check that every question has one matching answer, internal links resolve, local evidence links
+exist, and the answers distinguish measurements from explanations and proposed work. In particular,
+describe path checks separately from operating-system isolation, and keep the adapter and precision
+confounds in the Day 8 comparison. The guide is preparation material, not a new result record.
+
+### Correct the aggregate bug-fix count from the saved runs
+
+The interview rewrite exposed a disagreement in the existing records. The Day 8 table reports
+`tests` success of 0.111 for seed 0 and zero for seed 1. Its prose and the Day 9 introduction give
+different aggregate counts. Recounting `day7_run` rows with `kind == "tests"` in
+`runs/kaggle-day8/eval-0.jsonl` and `eval-1.jsonl` gives 27 trials per adapter. Seed 0 passes three,
+all on `bug-low-stock`; seed 1 passes zero. The combined result is three successes in 54 trials,
+not one. The interview answer uses these saved-run counts and links to both files. This corrects
+the summary wording and changes no experiment output or conclusion about weak debugging.
+
+### Result and verification
+
+`INTERVIEW.md` now has 12 rounds and 120 questions. Pass 1 is the question-only interview; Pass 2
+contains the matching first-person answers. Answers cover the underlying ML concepts, implementation
+choices, measured results, failures, and broader design follow-ups. Their lengths range from 72 to
+127 words, with a median of 97 words.
+
+A document check verified consecutive numbering, identical question and answer titles, 120 unique
+answer anchors, every internal question link, and 38 local evidence links. The Unslop review checked
+the wording and punctuation. `git diff --check` passes. No model, task fixture, training setting, or
+experiment result changed, so no training or GPU measurement was rerun. Keep the guide rewrite.
+
+## Session on 2026-10-12: Kaggle results and close
+
+Version 1 of the private `whynotramaa/octlm-day9` notebook finished on a T4. `kaggle kernels output`
+fetched the records into `runs/kaggle-day9/` and the two adapters into `artifacts/day9/`. The
+notebook ran the code uploaded on 2026-10-02, without the 2026-10-03 color fix, which the Kaggle
+environment did not need.
+
+### Retrained SFT start
+
+SFT seed 1 retrained in 286 seconds, 84 steps, adapter `f44d5800…`. On the Day 7 eval it scores
+pass^1 0.517 (0.500, 0.500, 0.550 per sampling seed), pass^3 0.475 and a valid-call rate of 0.982.
+The Day 8 seed-1 adapter scored 0.467 with the same code and seed. T4 training is not
+bit-reproducible (Day 8, EXP-083 rerun), so a retrain of one seed moves pass^1 by 0.05. That is
+below the 0.092 gap between seeds. `tests` success is 0 of 27 again, and 35 of 120 runs stop at the
+turn limit.
+
+### EXP-084 result: the probe
+
+| Task set | Tasks | Pass rate, 4 samples each | Mixed tasks |
+| --- | ---: | ---: | ---: |
+| Day 8 SFT tasks | 12 | 0.813 | 1 |
+| GRPO pool | 33 | 0.394 | 7 |
+
+The SFT-task hypothesis held. Eleven of 12 groups were uniform. Ten passed 4 of 4, and two `answer`
+tasks failed 4 of 4.
+
+The pool hypothesis failed. It needed at least 11 mixed tasks and got 7, which is 0.21 of the
+pool. That is just above the one-fifth stop condition, so training went ahead.
+
+The mixed tasks are four `answer` and three `hidden` tasks. None is a `tests` task. Of the 13
+`tests` tasks, 5 passed 4 of 4 and 8 passed 0 of 4. Debugging is the skill this day set out to
+improve, and the probe showed that the SFT model either always or never solves each bug. A
+pass-or-fail reward gives no gradient on a task the model never passes.
+
+### EXP-085 result: zero optimizer steps
+
+Step 1 sampled 16 groups of 6 rollouts in 1,501 seconds, kept 3, and hit the sparse stop. No
+gradient step ran. The saved `grpo.pt` holds the same 392 tensors as `sft-1.pt`, bit for bit. Its
+file hash differs only because the metadata records `grpo_steps: 0` and the pool hash. Mean reward
+over the 96 rollouts was 0.5. Peak memory was 1.95 GB.
+
+The probe predicted this. If each task's pass rate is its probe rate, the chance that a group of 6
+is mixed is 1 - p^6 - (1 - p)^6. Averaged over the pool, that is 0.179 per group, or 2.86 kept
+groups expected in 16. The batch needed 4. The task order comes from `random.Random(0)`.
+Reshuffling the pool locally gives the 16 tasks step 1 drew, and the probe calls 2 of them mixed.
+
+The settings frozen before the run could not have worked. They were set before the probe, and the
+EXP-084 stop condition checked the wrong number. It asked for a fifth of tasks to be mixed in groups
+of 4. The batch rule needs a quarter of groups of 6 to be mixed (4 kept in at most 16). The time
+budget was also out of reach. One rollout took 15.6 seconds. Thirty steps at the measured keep rate
+need about 670 groups, or 17 hours. Five hours buys about 9 steps.
+
+### EXP-086 result: held-out eval
+
+| Measure | SFT start | GRPO, 0 steps |
+| --- | ---: | ---: |
+| pass^1 mean | 0.517 | 0.517 |
+| pass^1 per sampling seed | 0.500, 0.500, 0.550 | 0.500, 0.500, 0.550 |
+| pass^3 | 0.475 | 0.475 |
+| Valid-call rate | 0.982 | 0.981 |
+| `answer`, `file`, `hidden`, `tests` success | 0.595, 0.926, 0.500, 0 | same |
+| Runs stopped by the turn limit | 35 of 120 | 35 of 120 |
+| Tool calls | 488 | 485 |
+
+The difference is 0.000. The exit check needs more than 0.092, so it fails.
+
+Because the weights are identical, this pair measures run-to-run GPU noise and nothing else. Two of
+the 120 runs differ in calls, turns or final answer, and no run changes its pass or fail. The pool
+probe after "training" also ran the same weights. It moved one rollout of 132, `g-graz` from 0 of
+4 to 1 of 4, which made 8 mixed tasks instead of 7. The same seeds on the same T4 give nearly the
+same rollouts, not exactly the same ones.
+
+### What a rerun would change
+
+None of this was run. These are the next experiments, in order of cost.
+
+1. Size the batch from the probe. With 7 of 33 tasks mixed, accept 2 groups per step, or raise the
+   group cap to 24.
+2. Drop tasks the probe shows at 0 of 4 or 4 of 4, and train only on mixed tasks. The pool is then
+   7 tasks, and the eval has to show that the gain is not memorization.
+3. Give partial credit on `tests` tasks, such as the fraction of hidden tests passed. A bug the
+   model never fixes would then still give different rewards within a group. This changes the
+   reward, so it is a new experiment, not a fix to this one.
+
+Option 3 is the only one that addresses `tests` tasks. Options 1 and 2 would train on `answer` and
+`hidden` tasks, which SFT already handles half the time.
+
+## Exit check
+
+- [x] EXP-084. Probe ran on both task sets. The SFT tasks gave 1 mixed group in 12. The pool gave 7
+  in 33, above the one-fifth stop condition, and no mixed `tests` task.
+- [x] EXP-085. Training ran and stopped on the sparse condition at step 1, with 3 of 4 groups kept.
+  No optimizer step ran.
+- [x] EXP-086. Held-out eval ran on both adapters. pass^1 changed by 0.000, not by more than 0.092.
+  The check fails, and the reason is recorded above. A binary task reward gave too few mixed groups
+  for the frozen batch rule, and none on `tests` tasks.
+
+Day 9 is complete with a negative result. GRPO did not change the model. The Day 8 SFT adapter
+remains the best agent.
+
+## Session on 2026-10-12: publish the Day 9 explanations
+
+The web journal has two Day 9 posts. `grpo-from-the-task-check` covers the reward, the advantage,
+the loss and the EXP-084 probe. `grpo-zero-steps` covers EXP-085 and EXP-086. Every number comes
+from the exported runs, and the expected keep rate is computed from the probe in the page.
+`web/scripts/export.py` exports `runs/kaggle-day9/*.jsonl` as `day9-*.json`.
+
+`mixedChance` in `web/src/lib/grpo.ts` gives the chance a group is mixed at a given pass rate. The
+new `MixedOdds` widget shows each pool task's probe and that chance for a chosen group size. The
+landing page now shows Day 9 as closed with a failed exit check. Astro builds 46 pages. The parity
+tests were not run, and the UI was not inspected in a browser.

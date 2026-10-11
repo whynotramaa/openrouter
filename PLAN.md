@@ -167,7 +167,8 @@ Pick at most one.
 - Route tasks the local model fails to an external API, and log cost and success against local-only
   handling.
 
-Chosen on 2026-10-02: GRPO. `notes/day9.md` records why the pool is a new task split.
+Chosen on 2026-10-02: GRPO. `notes/day9.md` records why the pool is a new task split. Closed on
+2026-10-12 with a failed exit check. Too few groups had mixed rewards for even one update.
 
 - EXP-084. GRPO task pool and probe. Measure how many tasks give a mixed group of rollouts.
 - EXP-085. GRPO training. Group-relative advantages from the task check, no KL, token-level loss.

@@ -1,0 +1,139 @@
+---
+title: The GRPO run that never took a step
+description: "The first GRPO step sampled 96 rollouts in 25 minutes, found 3 mixed groups where it needed 4, and stopped. The saved adapter is the SFT adapter, bit for bit. Its eval matches SFT to the third decimal, which makes it a clean measure of GPU noise and a failed exit check."
+day: 9
+order: 2
+exps: ["EXP-085", "EXP-086"]
+---
+
+import Figure from "../../components/Figure.astro";
+import Label from "../../components/Label.astro";
+import Callout from "../../components/Callout.astro";
+import EvalGrid from "../../widgets/EvalGrid.tsx";
+import day7 from "../../data/day7.json";
+import day8Rows from "../../data/runs/day8-eval-1.json";
+import sftRows from "../../data/runs/day9-eval-sft.json";
+import grpoRows from "../../data/runs/day9-eval-grpo.json";
+import trainRows from "../../data/runs/day9-grpo.json";
+import sftTrain from "../../data/runs/day9-sft-1.json";
+import beforeRows from "../../data/runs/day9-probe-before.json";
+import afterRows from "../../data/runs/day9-probe-after.json";
+import { mixedChance } from "../../lib/grpo.ts";
+
+export const runsOf = (rows) => rows.filter((row) => row.type === "day7_run");
+export const f3 = (value) => value.toFixed(3);
+export const step = trainRows.find((row) => row.type === "grpo_step");
+export const done = trainRows.at(-1);
+export const [lr, group, keep, maxGroups, steps, clip] = done.settings;
+export const sft = sftRows.at(-1);
+export const grpo = grpoRows.at(-1);
+export const day8 = day8Rows.at(-1);
+export const sftDone = sftTrain.at(-1);
+export const gate = 0.092;
+export const delta = grpo.pass_1_mean - sft.pass_1_mean;
+export const kinds = ["answer", "file", "hidden", "tests"];
+export const key = (r) => `${r.task}/${r.seed}`;
+export const sftByKey = new Map(runsOf(sftRows).map((r) => [key(r), r]));
+export const changed = runsOf(grpoRows).filter((r) => ["calls", "turns", "answer"].some((f) => r[f] !== sftByKey.get(key(r))[f])).length;
+export const flipped = runsOf(grpoRows).filter((r) => r.success !== sftByKey.get(key(r)).success).length;
+export const probes = (rows) => rows.filter((row) => row.type === "probe");
+export const before = beforeRows.at(-1);
+export const after = afterRows.at(-1);
+export const probeMoves = probes(afterRows).filter((r, i) => r.successes !== probes(beforeRows)[i].successes);
+export const perRollout = step.seconds / step.rollouts;
+export const keepRate = probes(beforeRows).reduce((sum, r) => sum + mixedChance(r.successes / r.samples, group), 0) / before.tasks;
+export const hoursNeeded = (steps * keep / keepRate) * group * perRollout / 3600;
+export const stepsInBudget = (5 * 3600 / (group * perRollout)) * keepRate / keep;
+
+[The previous post](/blogs/grpo-from-the-task-check/) built GRPO and probed the task pool. Here is the run. It's short.
+
+<Label>Setup</Label>
+
+## Settings frozen before the run
+
+<div class="table-scroll">
+  <table>
+    <thead><tr><th>Setting</th><th class="num">Value</th></tr></thead>
+    <tbody>
+      <tr><td>Start</td><td class="num">SFT seed 1, retrained in the same notebook</td></tr>
+      <tr><td>Learning rate</td><td class="num">{lr}, constant</td></tr>
+      <tr><td>Rollouts per group</td><td class="num">{group}</td></tr>
+      <tr><td>Mixed groups per step</td><td class="num">{keep}, from at most {maxGroups} tried</td></tr>
+      <tr><td>Steps</td><td class="num">{steps}, or 5 hours</td></tr>
+      <tr><td>Max gradient norm</td><td class="num">{clip}</td></tr>
+      <tr><td>KL penalty</td><td class="num">none</td></tr>
+    </tbody>
+  </table>
+</div>
+
+The learning rate is ten times the 1e-6 of DeepSeekMath, DAPO and Search-R1, following [LoRA Without Regret](https://thinkingmachines.ai/blog/lora/), which finds LoRA wants about ten times the full fine-tuning rate.
+
+<Label>Result</Label>
+
+## Step 1 kept {step.groups_kept} groups and stopped
+
+The first step tried {step.groups_tried} tasks, {step.rollouts} rollouts in all, which took {Math.round(step.seconds)} seconds. {step.groups_kept} groups came back mixed. The batch needed {keep}, so the run hit its sparse stop before computing a single gradient. The log says `"steps": {done.steps}, "stop": "{done.stop}"`.
+
+The saved adapter has the same 392 tensors as the SFT adapter, bit for bit. Its file hash differs only because the metadata now records zero GRPO steps and the pool it didn't train on.
+
+## The probe had already said so
+
+At the probe's pass rates, a group of {group} from this pool is mixed with chance {keepRate.toFixed(3)}. Across {maxGroups} tries that's {(keepRate * maxGroups).toFixed(2)} kept groups on average. The run got {step.groups_kept}. The outcome was the expected one, not bad luck.
+
+The mistake was in the stop condition. It checked that a fifth of tasks were mixed in groups of 4. The batch rule needed a quarter of groups of {group} to be mixed. Those are different numbers, and the probe cleared the first while missing the second.
+
+The time budget was out of reach as well. One rollout took {perRollout.toFixed(1)} seconds on the T4. {steps} steps at the measured keep rate need about {Math.round(hoursNeeded)} hours of sampling. Five hours buys about {Math.round(stepsInBudget)} steps.
+
+## Held-out eval: {f3(delta)}
+
+The notebook ran the unchanged Day 7 eval on both adapters, the same {day7.tasks.length} tasks and three sampling seeds.
+
+<div class="table-scroll">
+  <table>
+    <thead><tr><th>Measure</th><th class="num">Day 8 seed 1</th><th class="num">SFT, retrained</th><th class="num">GRPO, 0 steps</th></tr></thead>
+    <tbody>
+      <tr><td>pass^1 mean</td><td class="num">{f3(day8.pass_1_mean)}</td><td class="num">{f3(sft.pass_1_mean)}</td><td class="num">{f3(grpo.pass_1_mean)}</td></tr>
+      <tr><td>pass^1 per sampling seed</td><td class="num">{day8.pass_1_per_seed.map(f3).join(", ")}</td><td class="num">{sft.pass_1_per_seed.map(f3).join(", ")}</td><td class="num">{grpo.pass_1_per_seed.map(f3).join(", ")}</td></tr>
+      <tr><td>pass^3</td><td class="num">{f3(day8.pass_hat_3)}</td><td class="num">{f3(sft.pass_hat_3)}</td><td class="num">{f3(grpo.pass_hat_3)}</td></tr>
+      <tr><td>Valid-call rate</td><td class="num">{f3(day8.valid_call_rate)}</td><td class="num">{f3(sft.valid_call_rate)}</td><td class="num">{f3(grpo.valid_call_rate)}</td></tr>
+      {kinds.map((kind) => <tr><td>Success, {kind}</td><td class="num">{f3(day8.success_by_kind[kind])}</td><td class="num">{f3(sft.success_by_kind[kind])}</td><td class="num">{f3(grpo.success_by_kind[kind])}</td></tr>)}
+      <tr><td>Runs stopped by the turn limit</td><td class="num">{day8.stops.turns}</td><td class="num">{sft.stops.turns}</td><td class="num">{grpo.stops.turns}</td></tr>
+      <tr><td>Tool calls</td><td class="num">{day8.calls}</td><td class="num">{sft.calls}</td><td class="num">{grpo.calls}</td></tr>
+    </tbody>
+  </table>
+</div>
+
+The exit check asked for a gain above {gate}, the gap between the two Day 8 training seeds. The gain is {f3(delta)}. The check fails.
+
+<Figure label="Every run" caption="One cell per run. Switch between the Day 8 adapter, the retrained SFT start and the zero-step GRPO adapter. Dashed cells changed result against the retrained SFT start, or against GRPO when you view SFT.">
+  <EvalGrid client:visible tasks={day7.tasks} sets={[{ value: "sft", text: "SFT, retrained", runs: runsOf(sftRows) }, { value: "grpo", text: "GRPO, 0 steps", runs: runsOf(grpoRows) }, { value: "day8", text: "Day 8 seed 1", runs: runsOf(day8Rows) }]} start="grpo" label="Adapter" flippedText="different result from the retrained SFT start" />
+</Figure>
+
+## What identical weights measure
+
+Since the weights match, the two evals differ only by GPU noise. {changed} of {runsOf(grpoRows).length} runs made different calls, took different turns or gave a different answer. {flipped === 0 ? "None changed its pass or fail." : `${flipped} changed pass or fail.`} The pool probe, rerun on the same weights after "training", moved {probeMoves.length} task: `{probeMoves[0]?.task}` went from {probes(beforeRows).find((r) => r.task === probeMoves[0]?.task)?.successes} to {probeMoves[0]?.successes} passes of 4, so mixed tasks went from {before.mixed} to {after.mixed}. Same seeds on the same T4 give nearly the same rollouts, not exactly the same.
+
+Retraining is noisier. The Day 8 seed-1 adapter scored {f3(day8.pass_1_mean)}. The same code and seed, retrained here in {Math.round(sftDone.seconds)} seconds, scored {f3(sft.pass_1_mean)}. T4 training isn't bit-reproducible, so one retrain moved pass^1 by {f3(sft.pass_1_mean - day8.pass_1_mean)}. That's why the exit check compares GRPO with an SFT start evaluated in the same notebook, not with the best number from an earlier day.
+
+## What a rerun would change
+
+None of this ran. In order of cost:
+
+1. **Size the batch from the probe.** With {before.mixed} of {before.tasks} tasks mixed, accept 2 groups per step or try 24.
+2. **Train on the mixed tasks only.** The pool shrinks to {before.mixed} tasks, so the eval would have to rule out memorization.
+3. **Give partial credit on bug fixes**, such as the fraction of hidden tests passed. A bug the model never fixes would still give different rewards inside a group.
+
+Only the third touches `tests` tasks, where `success` is still {f3(sft.success_by_kind.tests)}. The first two would train on `answer` and `hidden` tasks that SFT already passes half the time.
+
+Decision: Day 9 closes with a failed exit check. GRPO did not change the model, and the Day 8 SFT adapter stays the best agent.
+
+<Label>Skipped</Label>
+
+## Not built
+
+- **A second run with looser settings.** Changing the batch rule after seeing the result would be tuning against the outcome. The rerun belongs in a new experiment with its own frozen settings.
+- **Routing failed tasks to an external API.** The plan allowed one Day 9 extension, and this was the other one.
+
+<Callout hue="gray" title="Sources">
+  <p><a href="https://arxiv.org/abs/2503.14476">DAPO</a> gives the dynamic-sampling filter that dropped the uniform groups. <a href="https://thinkingmachines.ai/blog/lora/">LoRA Without Regret</a> gives the learning-rate scaling. Runs are in <code>runs/kaggle-day9/</code>, decisions and the exit check in <code>notes/day9.md</code>.</p>
+</Callout>
