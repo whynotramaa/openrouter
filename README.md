@@ -8,7 +8,7 @@ agent loop written in this repository. Every claim has a baseline, a seed spread
 in `runs/`.
 
 **[Read the build log](https://web-opal-pi-96.vercel.app)** · [Roadmap](PLAN.md) ·
-[Day notes](notes/) · [Working rules](AGENTS.md)
+[Day notes](notes/) · [Deep dive](octlm-deep-dive.md)
 
 ![The octlm landing page. Stock Qwen3-0.6B passes 3 of 120 agent runs, the octlm LoRA passes 56.](.github/readme/landing.png)
 
@@ -321,6 +321,6 @@ dataset hashes, and a resume with a mismatched hash fails.
 
 ## Contribute
 
-Read [`PLAN.md`](PLAN.md), [`AGENTS.md`](AGENTS.md), and every completed note before you change
+Read [`PLAN.md`](PLAN.md), [the deep dive](octlm-deep-dive.md), and every completed note before you change
 code. Take the lowest unfinished experiment. Write the hypothesis and baseline into the day note
 first, then implement, measure, and record keep or revert.
